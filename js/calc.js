@@ -68,9 +68,9 @@ export const DEFAULTS = {
 
   // Sun on the roof heats the attic well past outdoor air.
   attic: {
-    dark:    { label: 'Dark shingle', add: 30 },
-    light:   { label: 'Light or tile', add: 20 },
-    barrier: { label: 'Radiant barrier', add: 12 }
+    dark:    { label: 'Dark shingle', add: 45 },  // ~144°F attic at design
+    light:   { label: 'Light or tile', add: 32 },
+    barrier: { label: 'Radiant barrier', add: 20 }
   },
   wallSunAdd: 5,   // °F added to ΔT on walls for averaged sun exposure
   doorSunAdd: 5,
@@ -86,8 +86,8 @@ export const DEFAULTS = {
   // Duct gain/loss as a fraction of the room sensible load.
   ducts: {
     conditioned:   { label: 'Inside conditioned space', cool: 0.00, heat: 0.00 },
-    attic_sealed:  { label: 'Attic, sealed and insulated', cool: 0.10, heat: 0.10 },
-    attic_leaky:   { label: 'Attic, leaky or poorly insulated', cool: 0.25, heat: 0.20 },
+    attic_sealed:  { label: 'Attic, sealed and insulated', cool: 0.15, heat: 0.12 },
+    attic_leaky:   { label: 'Attic, leaky or poorly insulated', cool: 0.30, heat: 0.20 },
     crawl:         { label: 'Crawlspace', cool: 0.05, heat: 0.15 }
   },
   ductLatentFrac: 0.10, // leaky attic ducts also pull in humid air
@@ -263,6 +263,7 @@ export function calculate(job = {}, C = DEFAULTS) {
     sqftPerTon: tons ? floorArea / tons : null,
     glassPct: floorArea ? glassArea / floorArea : null,
     people,
+    ballparkTons: floorArea / 400,
     ready: floorArea > 0
   };
 }

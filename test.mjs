@@ -34,7 +34,7 @@ const toArs = (o) => ({ kind:'window', orientation: o==='N'?'north':o==='S'?'sou
 const a = ars({ openings: [...['N','E','S','W'].map(toArs), {kind:'door', door_type:'uninsulated', width_in:36, height_in:80, qty:2}],
   gross_wall_area: 1520, wall_type:'r13', ceiling_type:'r30', ceiling_area:2000, floor_type:'slab', floor_area:2000, bedrooms:3 });
 console.log(`ARS sheet ${Math.round(a.total)} (${a.tons.toFixed(2)} t)`);
-assert.ok(r.tons > 1.8 && r.tons < 3.2, 'reference house in a sane range');
+assert.ok(r.tons > 1.8 && r.tons < 3.5, 'reference house in a sane range');
 assert.ok(r.tons < a.tons, 'tighter than the 1.83 sheet');
 
 // Empty job doesn't throw

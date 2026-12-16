@@ -13,8 +13,8 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify(jobs)); } ca
 const newJob = () => ({
   id: uid(), name: '', created: new Date().toISOString(),
   rooms: [], windows: [], doors: [],
-  wallType: 'r13', ceilingType: 'r30', floorType: 'slab', roof: 'dark',
-  tightness: 'average', ducts: 'attic_sealed', bedrooms: 3, people: '',
+  wallType: 'r11', ceilingType: 'r19', floorType: 'slab', roof: 'dark',
+  tightness: 'average', ducts: 'attic_leaky', bedrooms: 3, people: '',
   laundry: true, ventCfm: 0, defGlass: 'double_clear', defShading: 'blinds'
 });
 
@@ -73,6 +73,7 @@ function render() {
       <div class="big"><span>${r.tons.toFixed(2)}</span> tons</div>
       <div class="sub">${fmt(r.total)} Btuh cooling · ${fmt(r.heating)} Btuh heating</div>
       <div class="pill">Suggested: <b>${r.suggestedTons.tons} ton</b>${r.suggestedTons.oversized ? ' <i>(over 115% of load)</i>' : ''}</div>
+      ${ballpark(r)}
       <div class="sub">${fmt(r.floorArea)} ft² · ${Math.round(r.sqftPerTon)} ft² per ton · SHR ${r.shr.toFixed(2)} · ${r.cfm} CFM</div>
       ${warnings(r)}`
       : `<div class="sub">Add a room to see the load.</div>`}
@@ -126,6 +127,17 @@ function render() {
 }
 
 const sel = (label, f, table) => `<label>${label}<select data-f="${f}">${opts(table, job[f])}</select></label>`;
+
+// Compare against the 400 ft²-per-ton field rule and say what moved it.
+function ballpark(r) {
+  const diff = r.tons - r.ballparkTons;
+  const groups = {};
+  for (const l of r.cool) groups[l.group] = (groups[l.group] || 0) + l.sensible + l.latent;
+  const top = Object.entries(groups).sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([g, v]) => `${g} ${Math.round(v / r.total * 100)}%`).join(' · ');
+  const word = Math.abs(diff) < 0.25 ? 'about the same as' : diff > 0 ? `${diff.toFixed(1)} t over` : `${(-diff).toFixed(1)} t under`;
+  return `<div class="sub">400 ft²/ton rule: ${r.ballparkTons.toFixed(1)} t — this house is ${word} that.<br>Biggest loads: ${top}</div>`;
+}
 
 function warnings(r) {
   const w = [];
