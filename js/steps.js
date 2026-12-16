@@ -105,7 +105,7 @@ function roomSteps(job, env) {
 
     if (r.points) {
       s.push({ key: p + 'plan', kind: 'plan', room: r, title: `Check the ${n}'s outline.`,
-        why: 'Tap a wall to switch it: orange = outside wall, gray = inside wall. Then tell me which way wall ① faces, so every window gets its direction.',
+        why: 'Tap a wall to switch it: red = outside wall, gray dashed = inside wall. Then tell me which way wall ① faces, so every window gets its direction.',
         get: () => r.refBearing, set: (v) => { r.refBearing = Number(v); } });
     } else if (r.method !== 'ar') {
       s.push({ key: p + 'size', kind: 'fields', room: r, title: `How big is the ${n}? Measure the floor, wall to wall.`,

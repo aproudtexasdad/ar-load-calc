@@ -1,6 +1,8 @@
 import { calculate, calculateZones, DEFAULTS as C, segments, polygonArea, bearingOf, toCompass, COMPASS, LABEL } from './calc.js';
 import { ATTIC_TYPES, R_GUIDE, atticR, derive, visible, answerText } from './questions.js';
 import { SECTIONS, sectionSteps, sectionStatus, filled } from './steps.js';
+import * as store from './store.js';
+import { APP_NAME, TOOL_BELT_URL } from './config.js';
 
 const $ = (s) => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -8,21 +10,31 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const fmt = (n) => Math.round(n).toLocaleString();
 
 // ---------- storage ----------
-const KEY = 'alc.jobs.v1';
-const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(jobs)); } catch {} };
+// store.js keeps jobs on the tablet and syncs them to Tool Belt's database.
+const save = () => { if (job) store.saveJob(job, summaryOf(job)); };
 
 const newJob = () => ({
-  id: uid(), created: new Date().toISOString(),
+  id: store.newId(), created: new Date().toISOString(),
   customer: '', address: '', jobNumber: '',
   a: {}, rooms: [], windows: [], doors: [], skipped: {}
 });
 
-let jobs = load();
+let jobs = [];
 let job = null;
 let wiz = null;          // { key, help: stepIndex | null }
 let toast = '';
 let arOk = false;
+let signedIn = false;
+let list = { whose: 'me', q: '', folder: null, drawer: false, techs: [], loading: false };
+
+function summaryOf(j) {
+  const prev = job; job = j;
+  try {
+    const { r } = results();
+    return r.ready ? { tons: +r.tons.toFixed(2), total: Math.round(r.total), heating: Math.round(r.heating),
+      suggested: r.suggestedTons?.tons ?? null, floorArea: Math.round(r.floorArea) } : null;
+  } finally { job = prev; }
+}
 
 const SHORT = {
   stories: 'Stories', year: 'Built', sameFoundation: 'Same foundation everywhere', foundation: 'Foundation',
@@ -103,6 +115,7 @@ function results() {
 
 // ---------- hub ----------
 function render() {
+  if (store.configured && !signedIn) return renderLogin();
   if (!job) return renderList();
   if (wiz) return renderStep();
   const { r, zones } = results();
@@ -110,7 +123,7 @@ function render() {
   const allDone = SECTIONS.every((s) => stat[s.id].complete);
 
   $('#app').innerHTML = `
-  <header><button class="link" data-act="home">‹ Jobs</button><b>${esc(job.customer || 'New job')}</b><span></span></header>
+  <header class="brand"><button class="link" data-act="home">‹ Jobs</button><b>${esc(job.customer || 'New job')}</b><img src="ars-logo.png" alt="ARS Rescue Rooter"></header>
   ${toast ? `<div class="toast">${esc(toast)}</div>` : ''}
 
   <section class="result ${r.ready ? '' : 'empty'}">
@@ -208,13 +221,102 @@ function breakdown(title, lines) {
     <tr class="tot"><td>Total</td><td colspan="2">${fmt(total)} Btuh</td></tr></tbody></table>`;
 }
 
+// ---------- job list ----------
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const ymOf = (j) => { const d = new Date(j.created || j.updatedAt || Date.now()); return { y: d.getFullYear(), m: d.getMonth() }; };
+
+function folders() {
+  const out = new Map();                   // year -> Map(month -> jobs)
+  for (const j of jobs) {
+    const { y, m } = ymOf(j);
+    if (!out.has(y)) out.set(y, new Map());
+    const ms = out.get(y);
+    if (!ms.has(m)) ms.set(m, []);
+    ms.get(m).push(j);
+  }
+  for (const ms of out.values()) for (const js of ms.values()) js.sort((a, b) => String(b.created).localeCompare(String(a.created)));
+  return [...out].sort((a, b) => b[0] - a[0]).map(([y, ms]) => [y, [...ms].sort((a, b) => b[0] - a[0])]);
+}
+
+const ownerName = (j) => list.techs.find((t) => t.id === j.ownerId)?.full_name || '';
+
+function jobCard(j) {
+  const owner = list.whose !== 'me' ? ownerName(j) : '';
+  return `<div class="card job" data-open="${j.id}">
+    <div class="jobtop"><b>${esc(j.customer || j.name || 'No name')}</b>${j.jobNumber ? `<span class="chip">#${esc(j.jobNumber)}</span>` : ''}</div>
+    <span>${esc(j.address || 'No address')}</span>
+    <span>${new Date(j.created).toLocaleDateString()}${owner ? ` · ${esc(owner)}` : ''}${j.dirty ? ' · <i class="skip">not synced yet</i>' : ''}</span></div>`;
+}
+
 function renderList() {
-  $('#app').innerHTML = `<header><h1>Load Calc</h1></header>
-    <section><button class="go wide" data-act="new-job">New job</button>
-    ${jobs.map((j) => `<div class="card job" data-open="${j.id}"><b>${esc(j.customer || j.name || 'No name')}</b>
-        <span>${esc(j.address || '')}${j.jobNumber ? ` · Job ${esc(j.jobNumber)}` : ''}</span>
-        <span>${new Date(j.created).toLocaleDateString()} · ${j.rooms.length} rooms</span></div>`).join('')}</section>
-    <div class="label">${LABEL}</div>`;
+  const thisYear = new Date().getFullYear();
+  const q = list.q.trim().toLowerCase();
+  let body;
+  if (q) {
+    const hits = jobs.filter((j) => [j.customer, j.address, j.jobNumber, ownerName(j)].some((v) => String(v || '').toLowerCase().includes(q)));
+    body = `<div class="small">${hits.length} match${hits.length === 1 ? '' : 'es'}</div>${hits.map(jobCard).join('') || '<div class="note">Nothing found. Try part of the name, street or job number.</div>'}`;
+  } else if (list.folder) {
+    const { y, m } = list.folder;
+    const hits = jobs.filter((j) => { const d = ymOf(j); return d.y === y && (m == null || d.m === m); });
+    body = `<div class="crumb"><button class="link" data-folder="">‹ All jobs</button> <b>${m == null ? y : MONTHS[m] + ' ' + y}</b></div>${hits.map(jobCard).join('')}`;
+  } else {
+    body = folders().map(([y, months], yi) => {
+      const monthsHtml = months.map(([m, js], mi) => `<details class="month" ${yi === 0 && mi === 0 ? 'open' : ''}>
+        <summary>${MONTHS[m]}${y !== thisYear ? '' : ''} <small>${js.length}</small></summary>${js.map(jobCard).join('')}</details>`).join('');
+      return y === thisYear ? monthsHtml
+        : `<details class="year"><summary>📁 ${y} <small>${months.reduce((n, [, js]) => n + js.length, 0)}</small></summary>${monthsHtml}</details>`;
+    }).join('') || '<div class="note">No jobs yet. Tap New job to start.</div>';
+  }
+
+  const drawer = list.drawer ? `<div class="scrim" data-act="drawer"></div><nav class="drawer">
+      <div class="drawer-head"><b>Folders</b><button class="link" data-act="drawer">Close</button></div>
+      <button class="ans" data-folder=""><span>All jobs</span><b>${jobs.length}</b></button>
+      ${folders().map(([y, months]) => `<div class="dyear">${y}</div>
+        ${months.map(([m, js]) => `<button class="ans" data-folder="${y}-${m}"><span>${MONTHS[m]}</span><b>${js.length}</b></button>`).join('')}`).join('')}
+      ${signedIn ? `<div class="dyear">Account</div><div class="small">${esc(store.me?.name || '')}</div>
+        <button class="ans" data-act="sign-out"><span>Sign out</span><b></b></button>` : ''}
+    </nav>` : '';
+
+  const unsent = store.unsentCount();
+  $('#app').innerHTML = `
+    <header class="brand"><button class="burger" data-act="drawer" aria-label="Folders">☰</button>
+      <div class="appname"><img src="ars-logo.png" alt="ARS Rescue Rooter"><span>${APP_NAME}</span></div><span class="who">${esc(store.me?.name?.split(' ')[0] || '')}</span></header>
+    ${store.configured ? '' : '<div class="toast warnbar">Not signed in: jobs are saved on this tablet only.</div>'}
+    <section>
+      <button class="go wide" data-act="new-job">+ New job</button>
+      <input class="search" id="search" type="search" placeholder="Search name, address or job #" value="${esc(list.q)}">
+      ${store.me?.isManager ? `<label class="whose">Showing <select id="whose">
+          <option value="me" ${list.whose === 'me' ? 'selected' : ''}>My jobs</option>
+          <option value="all" ${list.whose === 'all' ? 'selected' : ''}>Everyone</option>
+          ${list.techs.filter((t) => t.id !== store.me.id).map((t) => `<option value="${t.id}" ${list.whose === t.id ? 'selected' : ''}>${esc(t.full_name || t.id)}</option>`).join('')}
+        </select></label>` : ''}
+      ${unsent ? `<div class="small">${unsent} job${unsent > 1 ? 's' : ''} waiting to sync. ${navigator.onLine ? '' : 'No connection right now.'}</div>` : ''}
+    </section>
+    <section class="joblist">${list.loading ? '<div class="note">Loading…</div>' : body}</section>
+    <div class="label">${LABEL}</div>
+    ${drawer}`;
+}
+
+function renderLogin(err = '') {
+  $('#app').innerHTML = `
+    <div class="login">
+      <img src="ars-logo.png" alt="ARS Rescue Rooter" class="biglogo">
+      <h1>${APP_NAME}</h1>
+      <p class="why">Sign in with your Tool Belt email and password.</p>
+      <form id="login">
+        <label class="bigin">Email<input type="email" id="email" autocomplete="username" required></label>
+        <label class="bigin">Password<input type="password" id="pw" autocomplete="current-password" required></label>
+        ${err ? `<div class="err">${esc(err)}</div>` : ''}
+        <button class="go wide" type="submit">Sign in</button>
+      </form>
+      <a class="link" href="${TOOL_BELT_URL}/forgot-password">Forgot your password?</a>
+    </div>`;
+}
+
+async function refreshList() {
+  list.loading = true; render();
+  jobs = await store.loadJobs(list.whose);
+  list.loading = false; render();
 }
 
 // ---------- the walk-through ----------
@@ -311,15 +413,15 @@ function roomSvg(r) {
   const span = Math.max(maxX - minX, maxZ - minZ, 1), pad = span * 0.18;
   const sw = span / 45;
   return `<svg class="plan" viewBox="${minX - pad} ${minZ - pad} ${maxX - minX + 2 * pad} ${maxZ - minZ + 2 * pad}">
-    <polygon points="${r.points.map((p) => `${p.x},${p.z}`).join(' ')}" fill="rgba(34,211,238,.08)"/>
+    <polygon points="${r.points.map((p) => `${p.x},${p.z}`).join(' ')}" fill="rgba(0,70,127,.08)"/>
     ${segs.map((g, i) => {
       const dir = toCompass(segBearing(r, i));
       return `<line x1="${g.a.x}" y1="${g.a.z}" x2="${g.b.x}" y2="${g.b.z}"
-        stroke="${i === 0 && r.ext[i] ? '#22d3ee' : r.ext[i] ? '#f97316' : '#64748b'}" stroke-width="${sw * (r.ext[i] ? 1.6 : 0.8)}" stroke-linecap="round"
+        stroke="${i === 0 && r.ext[i] ? '#0C5B99' : r.ext[i] ? '#E22726' : '#8B98A8'}" stroke-width="${sw * (r.ext[i] ? 1.6 : 0.8)}" stroke-linecap="round"
         ${r.ext[i] ? '' : `stroke-dasharray="${sw * 2}"`}/>
       <line data-wall="${i}" data-room="${r.id}" x1="${g.a.x}" y1="${g.a.z}" x2="${g.b.x}" y2="${g.b.z}" stroke="transparent" stroke-width="${sw * 6}"/>
       <text x="${g.mx + g.nx * pad * 0.5}" y="${g.mz + g.nz * pad * 0.5}" font-size="${span / 14}" text-anchor="middle" dominant-baseline="middle"
-        fill="${i === 0 ? '#22d3ee' : '#cbd5e1'}">${i === 0 ? '① ' : ''}${g.len.toFixed(1)}′${r.ext[i] && dir ? ' ' + dir : ''}</text>`;
+        fill="${i === 0 ? '#0C5B99' : '#5A6A7D'}">${i === 0 ? '① ' : ''}${g.len.toFixed(1)}′${r.ext[i] && dir ? ' ' + dir : ''}</text>`;
     }).join('')}
   </svg>
   <div class="small">${fmt(r.area)} ft² · ${r.exteriorWall} ft of outside wall</div>`;
@@ -384,9 +486,29 @@ function requireFilled() {
 
 // ---------- events ----------
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'search') {
+    list.q = e.target.value; const pos = e.target.selectionStart; render();
+    const box = $('#search'); box.focus(); box.setSelectionRange(pos, pos); return;
+  }
   if (!wiz) return;
   if (e.target.matches(REQUIRED)) { e.target.classList.remove('missing'); updateNext(); }
   if (e.target.matches('[data-field], #f-depth')) liveCalc(currentStep().step);
+});
+
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'whose') { list.whose = e.target.value; list.folder = null; refreshList(); }
+});
+
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'login') return;
+  e.preventDefault();
+  const btn = e.target.querySelector('button'); btn.textContent = 'Signing in…'; btn.disabled = true;
+  try {
+    await store.signIn($('#email').value.trim(), $('#pw').value);
+    signedIn = true;
+    list.techs = await store.listTechs();
+    await refreshList();
+  } catch (err) { renderLogin(err.message); }
 });
 
 document.addEventListener('keydown', (e) => {
@@ -435,15 +557,24 @@ document.addEventListener('click', async (e) => {
     save(); return render();
   }
   if (el('[data-open]')) { job = jobs.find((j) => j.id === el('[data-open]').dataset.open); return render(); }
+  if (el('[data-folder]') !== null && el('[data-folder]')) {
+    const v = el('[data-folder]').dataset.folder;
+    list.folder = v ? { y: +v.split('-')[0], m: +v.split('-')[1] } : null; list.drawer = false; list.q = '';
+    render(); return window.scrollTo(0, 0);
+  }
 
   const act = el('[data-act]')?.dataset.act;
   if (!act) return;
   switch (act) {
-    case 'home': job = null; wiz = null; render(); break;
-    case 'new-job': job = newJob(); jobs.unshift(job); save(); startSection('job'); break;
+    case 'home': job = null; wiz = null; await store.pushAll(); refreshList(); break;
+    case 'drawer': list.drawer = !list.drawer; render(); break;
+    case 'sign-out': await store.signOut(); signedIn = false; jobs = []; list = { ...list, whose: 'me', drawer: false, techs: [] }; render(); break;
+    case 'new-job':
+      job = newJob(); if (list.whose !== 'me') { list.whose = 'me'; }
+      jobs.unshift(job); save(); startSection('job'); break;
     case 'delete-job':
       if (!confirm('Delete this job? This can\'t be undone.')) return;
-      jobs = jobs.filter((j) => j !== job); job = null; save(); render(); break;
+      jobs = jobs.filter((j) => j !== job); await store.deleteJob(job); job = null; render(); break;
     case 'next-input': {
       const { step } = currentStep();
       if (!requireFilled()) return;
@@ -493,7 +624,7 @@ document.addEventListener('click', async (e) => {
 function reportData() {
   const { r, zones } = results();
   return {
-    job, r, zones, label: LABEL,
+    job, r, zones, label: LABEL, appName: APP_NAME, tech: store.me?.name || '',
     house: visible(job).map((q) => [SHORT[q.id], answerText(q, job) || '—']),
     rooms: job.rooms.map((x) => [x.name || '—', zoneOf(x), fmt(x.area || 0), `${x.exteriorWall ?? 0} ft`, `${x.height || 8} ft`]),
     windows: job.windows.map((w) => [job.rooms.find((x) => x.id === w.roomId)?.name || '—', facing(w) === 'H' ? 'Skylight' : facing(w),
@@ -529,10 +660,18 @@ async function arMeasure(room) {
 
 // ---------- start ----------
 (async () => {
+  document.title = APP_NAME;
   try { arOk = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-ar')); } catch {}
-  for (const j of jobs) {                 // jobs saved by earlier versions
-    j.a ||= {}; j.skipped ||= {}; j.customer ??= j.name || '';
-    j.rooms.forEach(syncRoom);
+  let st = { signedIn: false };
+  try { st = await store.init(); } catch (err) { console.error(err); }
+  signedIn = !!st.signedIn;
+  if (signedIn) list.techs = await store.listTechs();
+  if (!store.configured || signedIn) {
+    jobs = await store.loadJobs('me');
+    for (const j of jobs) {                 // jobs saved by earlier versions
+      j.a ||= {}; j.skipped ||= {}; j.customer ??= j.name || '';
+      j.rooms.forEach(syncRoom);
+    }
   }
   render();
 })();

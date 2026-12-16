@@ -21,44 +21,73 @@ const clean = (v) => String(v ?? '').replace(/ft²/g, 'sq ft').replace(/²/g, '2
 const cleanRows = (rows) => rows.map((r) => r.map(clean));
 
 // data: { job, r, zones, house: [[label, answer]], rooms: [[...]], windows: [[...]], label }
+async function logoData() {
+  try {
+    const blob = await (await fetch('ars-logo.png')).blob();
+    return await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
+  } catch { return null; }
+}
+
 export async function buildPdf(data) {
   await loadLib();
+  data.logo ??= await logoData();
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'pt', format: 'letter' });
   const W = doc.internal.pageSize.getWidth();
   const M = 40;
   const { job, r, zones } = data;
 
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
-  doc.text('Heating & Cooling Load Estimate', M, 50);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-  const date = new Date().toLocaleDateString();
-  doc.text([job.customer || '', job.address || '', `Job ${job.jobNumber || '-'} · ${date}`].map(clean), M, 70);
+  const NAVY = [0, 70, 127], RED = [226, 39, 38], SKY = [232, 241, 250], INK = [20, 32, 46];
 
-  // result box
-  let y = 112;
-  doc.setDrawColor(249, 115, 22); doc.setLineWidth(1.5);
-  doc.roundedRect(M, y, W - 2 * M, 78, 6, 6);
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(26);
-  doc.text(`${r.tons.toFixed(2)} tons`, M + 16, y + 34);
-  doc.setFontSize(12);
-  doc.text(`Suggested size: ${r.suggestedTons?.tons ?? '—'} ton`, M + 16, y + 56);
+  // Navy band with the logo on a white tile, red rule underneath.
+  doc.setFillColor(...NAVY); doc.rect(0, 0, W, 86, 'F');
+  doc.setFillColor(...RED); doc.rect(0, 86, W, 5, 'F');
+  if (data.logo) {
+    doc.setFillColor(255, 255, 255); doc.roundedRect(M - 6, 14, 106, 64, 6, 6, 'F');
+    doc.addImage(data.logo, 'PNG', M, 18, 94, 58);
+  }
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(20);
+  doc.text(clean(data.appName || 'Load Calc'), M + 120, 42);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(11);
+  doc.text('Heating & cooling load estimate', M + 120, 62);
+  doc.setTextColor(...INK);
+
+  const date = new Date().toLocaleDateString();
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
+  doc.text(clean(job.customer || 'Customer'), M, 116);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+  doc.text([job.address || '', `Job ${job.jobNumber || '-'} · ${date}${data.tech ? ' · ' + data.tech : ''}`].map(clean), M, 132);
+
+  // Result box: navy panel, big white tonnage, red suggested-size tag.
+  let y = 160;
+  doc.setFillColor(...NAVY); doc.roundedRect(M, y, W - 2 * M, 84, 8, 8, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(30);
+  doc.text(`${r.tons.toFixed(2)} tons`, M + 18, y + 40);
+  doc.setFillColor(...RED); doc.roundedRect(M + 16, y + 52, 150, 22, 11, 11, 'F');
+  doc.setFontSize(11);
+  doc.text(`Suggested: ${r.suggestedTons?.tons ?? '-'} ton`, M + 28, y + 67);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
   doc.text([
     `Cooling ${fmt(r.total)} Btuh (${fmt(r.sensible)} heat + ${fmt(r.latent)} humidity)`,
     `Heating ${fmt(r.heating)} Btuh`,
     `${fmt(r.floorArea)} sq ft · ${Math.round(r.sqftPerTon)} sq ft per ton · ${r.cfm} CFM`
-  ].map(clean), W / 2, y + 26);
-  y += 96;
+  ].map(clean), W / 2, y + 28);
+  doc.setTextColor(...INK);
+  y += 104;
 
   const table = (head, body, opts = {}) => {
     doc.autoTable({ startY: y, head: [head.map(clean)], body: cleanRows(body), margin: { left: M, right: M },
-      styles: { fontSize: 9, cellPadding: 4 }, headStyles: { fillColor: [30, 41, 59] }, ...opts });
+      styles: { fontSize: 9, cellPadding: 4, textColor: INK }, headStyles: { fillColor: NAVY, textColor: 255 },
+      alternateRowStyles: { fillColor: SKY }, ...opts });
     y = doc.lastAutoTable.finalY + 16;
   };
   const heading = (t) => {
     if (y > 700) { doc.addPage(); y = 50; }
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(t, M, y); y += 8;
+    doc.setFillColor(...RED); doc.rect(M, y - 10, 4, 13, 'F');
+    doc.setTextColor(...NAVY); doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(t, M + 10, y);
+    doc.setTextColor(...INK); y += 8;
   };
 
   if (zones.length) {
@@ -71,14 +100,16 @@ export async function buildPdf(data) {
   if (data.windows.length) { heading('Windows'); table(['Room', 'Faces', 'Size', 'Qty', 'Glass'], data.windows); }
   heading('Cooling load');
   table(['Item', 'Heat', 'Humidity'], r.cool.map((l) => [`${l.group}: ${l.label}`, fmt(l.sensible), l.latent ? fmt(l.latent) : '']),
-    { foot: [['Total', '', `${fmt(r.total)} Btuh`]], footStyles: { fillColor: [241, 245, 249], textColor: 20 } });
+    { foot: [['Total', '', `${fmt(r.total)} Btuh`]], footStyles: { fillColor: [214, 228, 242], textColor: 20 } });
   heading('Heating load');
   table(['Item', 'Btuh', ''], r.heat.map((l) => [`${l.group}: ${l.label}`, fmt(l.sensible), '']),
-    { foot: [['Total', '', `${fmt(r.heating)} Btuh`]], footStyles: { fillColor: [241, 245, 249], textColor: 20 } });
+    { foot: [['Total', '', `${fmt(r.heating)} Btuh`]], footStyles: { fillColor: [214, 228, 242], textColor: 20 } });
 
   const pages = doc.getNumberOfPages();
   for (let i = 1; i <= pages; i++) {
-    doc.setPage(i); doc.setFontSize(8); doc.setTextColor(100);
+    doc.setPage(i);
+    doc.setFillColor(...NAVY); doc.rect(0, 782, W, 10, 'F');
+    doc.setFontSize(8); doc.setTextColor(100);
     doc.text(clean(data.label), M, 770);
     doc.text(`Page ${i} of ${pages}`, W - M, 770, { align: 'right' });
   }

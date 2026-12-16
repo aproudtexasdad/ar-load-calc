@@ -1,8 +1,9 @@
 {
-  "name": "Load Calc",
+  "name": "Handy Dandy Load Calc",
   "short_name": "Load Calc",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a"
+  "background_color": "#00467F",
+  "theme_color": "#00467F",
+  "icons": [{ "src": "ars-logo.png", "sizes": "150x93", "type": "image/png" }]
 }
