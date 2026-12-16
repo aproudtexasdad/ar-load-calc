@@ -166,7 +166,7 @@ function roomCard(r) {
     ${segs.length ? roomSvg(r, segs) : ''}
     <div class="grid3">
       <label>Area ft²<input type="number" inputmode="decimal" data-rf="area" value="${esc(r.area)}" ${segs.length ? 'readonly' : ''}></label>
-      <label>Exterior wall ft<input type="number" inputmode="decimal" data-rf="exteriorWall" value="${esc(r.exteriorWall)}" ${segs.length ? 'readonly' : ''}></label>
+      <label>Outside wall length, ft <small>all outside walls added</small><input type="number" inputmode="decimal" data-rf="exteriorWall" value="${esc(r.exteriorWall)}" ${segs.length ? 'readonly' : ''}></label>
       <label>Ceiling ft<input type="number" inputmode="decimal" data-rf="height" value="${esc(r.height)}"></label>
     </div>
     <div class="row">
