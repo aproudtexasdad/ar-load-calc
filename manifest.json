@@ -1,6 +1,6 @@
 {
-  "name": "Handy Dandy Load Calc",
-  "short_name": "Load Calc",
+  "name": "Handy Dandy Load Calculator",
+  "short_name": "Load Calculator",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#00467F",

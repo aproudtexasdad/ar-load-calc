@@ -1,4 +1,4 @@
-# Handy Dandy Load Calc
+# Handy Dandy Load Calculator
 
 Standalone AR block-load estimator for Android tablets (Chrome + ARCore via WebXR).
 Static site — no build step. Serve over HTTPS (WebXR requires it).

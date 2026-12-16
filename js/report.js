@@ -21,16 +21,19 @@ const clean = (v) => String(v ?? '').replace(/ft²/g, 'sq ft').replace(/²/g, '2
 const cleanRows = (rows) => rows.map((r) => r.map(clean));
 
 // data: { job, r, zones, house: [[label, answer]], rooms: [[...]], windows: [[...]], label }
-async function logoData() {
+async function imageData(src) {
   try {
-    const blob = await (await fetch('ars-logo.png')).blob();
+    const res = await fetch(src);
+    if (!res.ok) return null;
+    const blob = await res.blob();
     return await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(blob); });
   } catch { return null; }
 }
 
 export async function buildPdf(data) {
   await loadLib();
-  data.logo ??= await logoData();
+  data.logo ??= await imageData('ars-logo.png');
+  data.dandy ??= await imageData('dandy.png');
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'pt', format: 'letter' });
   const W = doc.internal.pageSize.getWidth();
@@ -46,9 +49,15 @@ export async function buildPdf(data) {
     doc.setFillColor(255, 255, 255); doc.roundedRect(M - 6, 14, 106, 64, 6, 6, 'F');
     doc.addImage(data.logo, 'PNG', M, 18, 94, 58);
   }
+  if (data.dandy) {
+    // Dandy stands at the right end of the band, sized by his own proportions.
+    const p = doc.getImageProperties(data.dandy);
+    const h = 78, w = h * p.width / p.height;
+    doc.addImage(data.dandy, 'PNG', W - M - w, 6, w, h);
+  }
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold'); doc.setFontSize(20);
-  doc.text(clean(data.appName || 'Load Calc'), M + 120, 42);
+  doc.text(clean(data.appName || 'Load Calculator'), M + 120, 42);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(11);
   doc.text('Heating & cooling load estimate', M + 120, 62);
   doc.setTextColor(...INK);
@@ -118,7 +127,7 @@ export async function buildPdf(data) {
 
 export function fileName(job) {
   const base = [job.customer, job.jobNumber].filter(Boolean).join(' ').replace(/[^A-Za-z0-9 ._-]/g, '').trim();
-  return `Load Calc ${base || 'job'}.pdf`;
+  return `Load Calculator ${base || 'job'}.pdf`;
 }
 
 export async function savePdf(data) {

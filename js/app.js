@@ -123,7 +123,7 @@ function render() {
   const allDone = SECTIONS.every((s) => stat[s.id].complete);
 
   $('#app').innerHTML = `
-  <header class="brand"><button class="link" data-act="home">‹ Jobs</button><b>${esc(job.customer || 'New job')}</b><img src="ars-logo.png" alt="ARS Rescue Rooter"></header>
+  <header class="brand"><button class="link" data-act="home">‹ Jobs</button><b>${esc(job.customer || 'New job')}</b><img src="ars-logo.png" alt="ARS Rescue Rooter"><img class="dandy" src="dandy.png" alt="" onerror="this.remove()"></header>
   ${toast ? `<div class="toast">${esc(toast)}</div>` : ''}
 
   <section class="result ${r.ready ? '' : 'empty'}">
@@ -280,7 +280,7 @@ function renderList() {
   const unsent = store.unsentCount();
   $('#app').innerHTML = `
     <header class="brand"><button class="burger" data-act="drawer" aria-label="Folders">☰</button>
-      <div class="appname"><img src="ars-logo.png" alt="ARS Rescue Rooter"><span>${APP_NAME}</span></div><span class="who">${esc(store.me?.name?.split(' ')[0] || '')}</span></header>
+      <div class="appname"><img src="ars-logo.png" alt="ARS Rescue Rooter"><span>${APP_NAME}</span></div><span class="who">${esc(store.me?.name?.split(' ')[0] || '')}</span><img class="dandy" src="dandy.png" alt="" onerror="this.remove()"></header>
     ${store.configured ? '' : '<div class="toast warnbar">Not signed in: jobs are saved on this tablet only.</div>'}
     <section>
       <button class="go wide" data-act="new-job">+ New job</button>
@@ -302,6 +302,7 @@ function renderLogin(err = '') {
     <div class="login">
       <img src="ars-logo.png" alt="ARS Rescue Rooter" class="biglogo">
       <h1>${APP_NAME}</h1>
+      <img class="dandy big" src="dandy.png" alt="" onerror="this.remove()">
       <p class="why">Sign in with your Tool Belt email and password.</p>
       <form id="login">
         <label class="bigin">Email<input type="email" id="email" autocomplete="username" required></label>
