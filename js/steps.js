@@ -49,7 +49,7 @@ export function sectionSteps(sec, job, env) {
     key: 'house:' + q.id, q,
     kind: q.kind === 'depth' ? 'depth' : 'choice',
     title: titleOf(q, job), why: q.why, options: q.options, help: q.help, suggest: q.suggest?.(job),
-    get: () => q.kind === 'depth' ? job.a.atticInches : job.a[q.id],
+    get: () => q.kind === 'depth' ? (job.a.atticInches > 0 || job.a.atticNone ? job.a.atticInches : undefined) : job.a[q.id],
     set: (v) => { job.a[q.id] = v; }
   }));
 

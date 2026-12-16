@@ -258,12 +258,13 @@ function renderStep() {
       <button class="go wide" data-act="next-input">Next</button>`;
   } else if (step.kind === 'depth') {
     const a = job.a;
-    body = `<label class="bigin">Inches of insulation<input type="number" inputmode="decimal" id="f-depth" value="${esc(a.atticInches ?? '')}" placeholder="e.g. 8"></label>
+    body = `<label class="bigin">Inches of insulation<input type="number" inputmode="decimal" id="f-depth" value="${a.atticInches > 0 ? esc(a.atticInches) : ''}" placeholder="e.g. 8"></label>
       <div class="ask-q">What kind is it?</div>
       ${ATTIC_TYPES.map((t) => `<button class="opt ${(a.atticType || 'blown_fg') === t.v ? 'on' : ''}" data-depth-type="${t.v}"><b>${t.label}</b><span>${t.desc}</span></button>`).join('')}
       <div class="rbox" id="calcbox"></div>
       <div class="note">Uneven? Low spots matter. If half the attic is 4" and half is 12", enter about 7.</div>
-      <button class="go wide" data-act="next-input">Next</button>`;
+      <button class="go wide" data-act="next-input">Next</button>
+      <button class="opt" data-act="attic-none"><b>There is no insulation in the attic</b><span>Bare drywall and joists. Only pick this if you looked.</span></button>`;
   } else if (step.kind === 'action') {
     body = step.actions.map((a, k) => `<button class="opt ${a.primary ? 'primary' : ''}" data-action="${k}"><b>${esc(a.label)}</b></button>`).join('');
   } else if (step.kind === 'plan') {
@@ -359,7 +360,9 @@ function startSection(sec) {
 // Next stays grayed out until every box on the screen is filled. Tapping it
 // anyway points at what's missing instead of moving on.
 const REQUIRED = '#f-text, #f-num, [data-field], #f-depth';
-const emptyInputs = () => [...document.querySelectorAll(REQUIRED)].filter((i) => i.value.trim() === '');
+const mustBePositive = (i) => i.id === 'f-depth' || i.dataset.field;
+const emptyInputs = () => [...document.querySelectorAll(REQUIRED)]
+  .filter((i) => i.value.trim() === '' || (mustBePositive(i) && !(Number(i.value) > 0)));
 
 function updateNext() {
   const btn = $('[data-act="next-input"]');
@@ -368,7 +371,7 @@ function updateNext() {
   btn.classList.toggle('off', missing.length > 0);
   btn.textContent = missing.length ? `Fill in ${missing.map(labelOf).join(' and ')} to continue` : 'Next';
 }
-const labelOf = (i) => i.id === 'f-depth' ? 'the inches'
+const labelOf = (i) => i.id === 'f-depth' ? 'the inches (more than 0)'
   : i.dataset.field ? (i.closest('label')?.firstChild?.textContent || 'the box').split(',')[0].toLowerCase()
   : 'the answer';
 
@@ -449,7 +452,7 @@ document.addEventListener('click', async (e) => {
       if (step.kind === 'depth') {
         if (!requireFilled()) return;
         const v = Number($('#f-depth').value);
-        job.a.atticInches = v; job.a.atticType ||= 'blown_fg'; delete job.skipped?.[step.key]; save(); return next(step.key);
+        job.a.atticInches = v; job.a.atticNone = false; job.a.atticType ||= 'blown_fg'; delete job.skipped?.[step.key]; save(); return next(step.key);
       }
       if (step.kind === 'fields') {
         return answer(Object.fromEntries([...document.querySelectorAll('[data-field]')].map((i) => [i.dataset.field, i.value])));
@@ -464,6 +467,10 @@ document.addEventListener('click', async (e) => {
       if (wiz.help != null) { wiz.help = wiz.help > 0 ? wiz.help - 1 : null; return render(); }
       const { steps, i } = currentStep();
       wiz = i > 0 ? { key: steps[i - 1].key, help: null } : null; render(); break;
+    }
+    case 'attic-none': {
+      const { step } = currentStep();
+      job.a.atticInches = 0; job.a.atticNone = true; delete job.skipped?.[step.key]; save(); next(step.key); break;
     }
     case 'step-exit': wiz = null; render(); window.scrollTo(0, 0); break;
     case 'help-on': wiz.help = 0; render(); break;

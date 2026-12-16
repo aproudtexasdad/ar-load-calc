@@ -298,7 +298,7 @@ export function derive(job) {
   return {
     floorType: foundation,
     wallType: ({ none: 'frame_r0', r11: 'r11', r13: 'r13', r19: 'r19', foam: 'r21' })[a.walls] || 'r13',
-    ceilingType: foam ? 'r19' : (a.atticInches ? ceilingKey(atticR(a)) : 'r19'),
+    ceilingType: foam ? 'r19' : a.atticNone ? 'r0' : (a.atticInches > 0 ? ceilingKey(atticR(a)) : 'r19'),
     roof: foam ? 'foam' : a.barrier === 'yes' ? 'barrier' : a.roof === 'light' ? 'light' : 'dark',
     tightness: a.tightness || 'average',
     ducts: foam ? 'foam_attic'
@@ -319,7 +319,8 @@ export const titleOf = (q, job) => typeof q.title === 'function' ? q.title(job) 
 export function answerText(q, job) {
   const a = job.a || {};
   if (q.kind === 'depth') {
-    if (!a.atticInches) return null;
+    if (a.atticNone) return 'None';
+    if (!(a.atticInches > 0)) return null;
     const t = ATTIC_TYPES.find((x) => x.v === a.atticType) || ATTIC_TYPES[0];
     return `${a.atticInches}" ${t.label.toLowerCase()} ≈ R-${atticR(a)}`;
   }
