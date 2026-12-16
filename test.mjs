@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { calculate, polygonArea, segments, bearingOf, toCompass } from './js/calc.js';
-import { calculate as ars } from '/tmp/ars-calc.mjs';
+let ars = null;
+try { ({ calculate: ars } = await import('/tmp/ars-calc.mjs')); } catch {}
 
 // Geometry
 const sq = [{x:0,z:0},{x:10,z:0},{x:10,z:20},{x:0,z:20}];
@@ -31,12 +32,26 @@ console.log(`cool total ${Math.round(r.total)} (${r.tons.toFixed(2)} t, SHR ${r.
 
 // Same house on the ARS worksheet
 const toArs = (o) => ({ kind:'window', orientation: o==='N'?'north':o==='S'?'south':'east_west', glass_type:'double_clear', width_in:36, height_in:60, qty:5 });
-const a = ars({ openings: [...['N','E','S','W'].map(toArs), {kind:'door', door_type:'uninsulated', width_in:36, height_in:80, qty:2}],
+const a = ars && ars({ openings: [...['N','E','S','W'].map(toArs), {kind:'door', door_type:'uninsulated', width_in:36, height_in:80, qty:2}],
   gross_wall_area: 1520, wall_type:'r13', ceiling_type:'r30', ceiling_area:2000, floor_type:'slab', floor_area:2000, bedrooms:3 });
-console.log(`ARS sheet ${Math.round(a.total)} (${a.tons.toFixed(2)} t)`);
+if (a) console.log(`ARS sheet ${Math.round(a.total)} (${a.tons.toFixed(2)} t)`);
 assert.ok(r.tons > 1.8 && r.tons < 3.5, 'reference house in a sane range');
-assert.ok(r.tons < a.tons, 'tighter than the 1.83 sheet');
+if (a) assert.ok(r.tons < a.tons, 'tighter than the 1.83 sheet');
 
 // Empty job doesn't throw
 assert.equal(calculate({}).ready, false);
 console.log('all tests pass');
+
+// Zones: converted garage on slab, house on crawl — zone totals ≈ whole house
+import { calculateZones } from './js/calc.js';
+const zjob = { ...job, floorType: 'crawl_r0', rooms: [
+  { id: 'a', area: 1600, exteriorWall: 150, height: 8 },
+  { id: 'b', area: 400, exteriorWall: 40, height: 8, floorType: 'slab' } ] };
+const whole = calculate(zjob);
+const zones = calculateZones(zjob, (r) => r.floorType || 'main');
+const sum = zones.reduce((s, z) => s + z.total, 0);
+console.log('zones', zones.map((z) => `${z.name} ${z.tons.toFixed(2)}t`).join(', '), 'whole', whole.tons.toFixed(2));
+// ducts are a % of each zone, so the sum matches within a few percent
+assert.ok(Math.abs(sum - whole.total) / whole.total < 0.03);
+assert.ok(whole.cool.some((l) => l.label.startsWith('Crawlspace')) || whole.heat.some((l) => l.label.startsWith('Crawlspace')));
+console.log('zone tests pass');

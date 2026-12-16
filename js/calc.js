@@ -44,11 +44,13 @@ export const DEFAULTS = {
     slider:      { label: 'Glass slider (enter as window)', u: 0.55 }
   },
   floors: {
-    slab:         { label: 'Slab on grade', kind: 'slab', edgeF: 0.73 },
-    slab_ins:     { label: 'Slab, insulated edge', kind: 'slab', edgeF: 0.45 },
-    crawl_r0:     { label: 'Over crawlspace, R-0', kind: 'crawl', u: 0.25 },
-    crawl_r19:    { label: 'Over crawlspace, R-19', kind: 'crawl', u: 0.05 },
-    conditioned:  { label: 'Over conditioned space', kind: 'none' }
+    slab:            { label: 'Slab', kind: 'slab', edgeF: 0.73 },
+    crawl_r0:        { label: 'Crawlspace, no floor insulation', kind: 'crawl', u: 0.25 },
+    crawl_r19:       { label: 'Crawlspace, insulated floor', kind: 'crawl', u: 0.05 },
+    basement_fin:    { label: 'Finished basement', kind: 'none' },
+    basement_unfin:  { label: 'Unfinished basement', kind: 'crawl', u: 0.05 },
+    over_garage:     { label: 'Over the garage', kind: 'garage', u: 0.06 },
+    over_living:     { label: 'Over living space', kind: 'none' }
   },
 
   // Glass: conduction U and solar heat gain coefficient.
@@ -70,7 +72,8 @@ export const DEFAULTS = {
   attic: {
     dark:    { label: 'Dark shingle', add: 45 },  // ~144°F attic at design
     light:   { label: 'Light or tile', add: 32 },
-    barrier: { label: 'Radiant barrier', add: 20 }
+    barrier: { label: 'Radiant barrier', add: 20 },
+    foam:    { label: 'Spray foam roof deck', add: 5 }
   },
   wallSunAdd: 5,   // °F added to ΔT on walls for averaged sun exposure
   doorSunAdd: 5,
@@ -88,7 +91,8 @@ export const DEFAULTS = {
     conditioned:   { label: 'Inside conditioned space', cool: 0.00, heat: 0.00 },
     attic_sealed:  { label: 'Attic, sealed and insulated', cool: 0.15, heat: 0.12 },
     attic_leaky:   { label: 'Attic, leaky or poorly insulated', cool: 0.30, heat: 0.20 },
-    crawl:         { label: 'Crawlspace', cool: 0.05, heat: 0.15 }
+    crawl:         { label: 'Crawlspace', cool: 0.05, heat: 0.15 },
+    foam_attic:    { label: 'Foamed attic', cool: 0.03, heat: 0.03 }
   },
   ductLatentFrac: 0.10, // leaky attic ducts also pull in humid air
 
@@ -151,6 +155,7 @@ export function calculate(job = {}, C = DEFAULTS) {
   const rooms = job.rooms || [];
   const windows = job.windows || [];
   const doors = job.doors || [];
+  const share = job.share ?? 1;   // a zone carries its share of the household
 
   const cool = [], heat = [];
   const line = (arr, group, label, sens, lat = 0) => {
@@ -159,14 +164,13 @@ export function calculate(job = {}, C = DEFAULTS) {
 
   // Areas from rooms. Each room: area, exteriorWall (ft), height, top (has attic
   // above), ground (sits on slab or crawl).
-  let floorArea = 0, volume = 0, grossWall = 0, ceilingArea = 0, groundArea = 0, groundPerim = 0;
+  let floorArea = 0, volume = 0, grossWall = 0, ceilingArea = 0;
   for (const r of rooms) {
     const a = num(r.area), h = num(r.height) || 8, ext = num(r.exteriorWall);
     floorArea += a;
     volume += a * h;
     grossWall += ext * h;
     if (r.top !== false) ceilingArea += a;
-    if (r.ground !== false) { groundArea += a; groundPerim += ext; }
   }
 
   const winArea = (w) => (num(w.width_in) * num(w.height_in) * (num(w.qty) || 1)) / 144;
@@ -186,13 +190,24 @@ export function calculate(job = {}, C = DEFAULTS) {
     ceilingArea * ceil.u * (dtC + attic.add));
   line(heat, 'Ceiling', `${ceil.label} · ${Math.round(ceilingArea)} ft²`, ceilingArea * ceil.u * dtH);
 
-  // Floor
-  const fl = C.floors[job.floorType] || C.floors.slab;
-  if (fl.kind === 'slab') {
-    line(heat, 'Floor', `${fl.label} · ${Math.round(groundPerim)} ft edge`, groundPerim * fl.edgeF * dtH);
-  } else if (fl.kind === 'crawl') {
-    // Crawlspace runs roughly halfway between outdoor and indoor.
-    line(heat, 'Floor', `${fl.label} · ${Math.round(groundArea)} ft²`, groundArea * fl.u * dtH * 0.5);
+  // Floor, room by room — a converted garage on slab and a house on a
+  // crawlspace each carry their own floor.
+  const floorAcc = new Map();
+  for (const r of rooms) {
+    const key = r.floorType || job.floorType || 'slab';
+    const fl = C.floors[key] || C.floors.slab;
+    const a = num(r.area), ext = num(r.exteriorWall);
+    const acc = floorAcc.get(key) || { fl, area: 0, edge: 0, cool: 0, heat: 0 };
+    acc.area += a; acc.edge += ext;
+    if (fl.kind === 'slab') acc.heat += ext * fl.edgeF * dtH;
+    else if (fl.kind === 'crawl') acc.heat += a * fl.u * dtH * 0.5;   // crawl runs about halfway
+    else if (fl.kind === 'garage') { acc.cool += a * fl.u * (dtC + 10); acc.heat += a * fl.u * dtH * 0.7; }
+    floorAcc.set(key, acc);
+  }
+  for (const acc of floorAcc.values()) {
+    const what = acc.fl.kind === 'slab' ? `${Math.round(acc.edge)} ft edge` : `${Math.round(acc.area)} ft²`;
+    line(cool, 'Floor', `${acc.fl.label} · ${what}`, acc.cool);
+    line(heat, 'Floor', `${acc.fl.label} · ${what}`, acc.heat);
   }
 
   // Glass: conduction + solar, grouped by orientation and type
@@ -229,16 +244,16 @@ export function calculate(job = {}, C = DEFAULTS) {
   line(heat, 'Air leakage', `${inf.label} · ${Math.round(cfmH)} CFM`, 1.1 * cfmH * dtH);
 
   // Mechanical ventilation, if any
-  const vent = num(job.ventCfm);
-  line(cool, 'Ventilation', `${vent} CFM fresh air`, 1.1 * vent * dtC, 0.68 * vent * d.grainsDiff);
-  line(heat, 'Ventilation', `${vent} CFM fresh air`, 1.1 * vent * dtH);
+  const vent = num(job.ventCfm) * share;
+  line(cool, 'Ventilation', `${Math.round(vent)} CFM fresh air`, 1.1 * vent * dtC, 0.68 * vent * d.grainsDiff);
+  line(heat, 'Ventilation', `${Math.round(vent)} CFM fresh air`, 1.1 * vent * dtH);
 
   // Internal gains (cooling only)
   const bedrooms = num(job.bedrooms);
-  const people = job.people === '' || job.people == null ? bedrooms + 1 : num(job.people);
-  line(cool, 'People', `${people} people`, people * C.people.sensible, people * C.people.latent);
-  line(cool, 'Appliances', 'Kitchen and household', C.appliances);
-  if (job.laundry) line(cool, 'Appliances', 'Laundry inside the house', C.laundry);
+  const people = (job.people === '' || job.people == null ? bedrooms + 1 : num(job.people)) * share;
+  line(cool, 'People', `${+people.toFixed(1)} people`, people * C.people.sensible, people * C.people.latent);
+  line(cool, 'Appliances', 'Kitchen and household', C.appliances * share);
+  if (job.laundry) line(cool, 'Appliances', 'Laundry inside the house', C.laundry * share);
 
   // Ducts on top of everything above
   const duct = C.ducts[job.ducts] || C.ducts.attic_sealed;
@@ -278,6 +293,32 @@ export function suggestSize(total) {
     }
   }
   return { tons: 5, pct: 60000 / total, oversized: false, overMax: true };
+}
+
+// Split the house into zones (upstairs/downstairs, or parts on different
+// foundations). Windows tied to a room go with that room; windows and doors
+// entered without a room, and household gains, are shared by wall and floor area.
+export function calculateZones(job, zoneOf, C = DEFAULTS) {
+  const groups = new Map();
+  for (const r of job.rooms || []) {
+    const z = zoneOf(r);
+    if (!groups.has(z)) groups.set(z, []);
+    groups.get(z).push(r);
+  }
+  if (groups.size < 2) return [];
+  const totArea = (job.rooms || []).reduce((s, r) => s + num(r.area), 0) || 1;
+  const totWall = (job.rooms || []).reduce((s, r) => s + num(r.exteriorWall) * (num(r.height) || 8), 0) || 1;
+  return [...groups].map(([name, rooms]) => {
+    const ids = new Set(rooms.map((r) => r.id));
+    const area = rooms.reduce((s, r) => s + num(r.area), 0);
+    const wall = rooms.reduce((s, r) => s + num(r.exteriorWall) * (num(r.height) || 8), 0);
+    const wShare = wall / totWall;
+    const windows = (job.windows || []).flatMap((w) =>
+      w.roomId ? (ids.has(w.roomId) ? [w] : []) : [{ ...w, qty: (num(w.qty) || 1) * wShare }]);
+    const doors = (job.doors || []).map((d) => ({ ...d, qty: (num(d.qty) || 1) * wShare }));
+    const r = calculate({ ...job, rooms, windows, doors, share: area / totArea }, C);
+    return { name, ...r };
+  });
 }
 
 export const LABEL = 'Block load estimate — not an ACCA Manual J® calculation';
