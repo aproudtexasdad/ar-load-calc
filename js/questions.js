@@ -131,7 +131,7 @@ export const QUESTIONS = [
     id: 'atticDepth',
     when: (job) => job.a.attic !== 'foam',
     kind: 'depth',
-    title: 'How deep is the attic insulation, and what kind is it?',
+    title: 'How many inches of attic insulation, and what kind?',
     why: 'Stick a tape measure straight down to the drywall in 3 or 4 spots, away from the attic hatch. Use a typical spot, not the deepest pile.'
   },
   {

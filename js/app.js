@@ -284,8 +284,9 @@ function renderStep() {
     </section>`;
 
   liveCalc(step);
+  updateNext();
   const first = document.querySelector('#f-text, #f-num, [data-field], #f-depth');
-  if (first && !filled(val) && step.kind !== 'depth') first.focus();
+  if (first && !filled(val)) first.focus();
 }
 
 // Live feedback under multi-field steps.
@@ -355,9 +356,33 @@ function startSection(sec) {
   render(); window.scrollTo(0, 0);
 }
 
+// Next stays grayed out until every box on the screen is filled. Tapping it
+// anyway points at what's missing instead of moving on.
+const REQUIRED = '#f-text, #f-num, [data-field], #f-depth';
+const emptyInputs = () => [...document.querySelectorAll(REQUIRED)].filter((i) => i.value.trim() === '');
+
+function updateNext() {
+  const btn = $('[data-act="next-input"]');
+  if (!btn) return;
+  const missing = emptyInputs();
+  btn.classList.toggle('off', missing.length > 0);
+  btn.textContent = missing.length ? `Fill in ${missing.map(labelOf).join(' and ')} to continue` : 'Next';
+}
+const labelOf = (i) => i.id === 'f-depth' ? 'the inches'
+  : i.dataset.field ? (i.closest('label')?.firstChild?.textContent || 'the box').split(',')[0].toLowerCase()
+  : 'the answer';
+
+function requireFilled() {
+  const missing = emptyInputs();
+  document.querySelectorAll(REQUIRED).forEach((i) => i.classList.toggle('missing', missing.includes(i)));
+  if (missing.length) { missing[0].focus(); missing[0].scrollIntoView({ block: 'center', behavior: 'smooth' }); return false; }
+  return true;
+}
+
 // ---------- events ----------
 document.addEventListener('input', (e) => {
   if (!wiz) return;
+  if (e.target.matches(REQUIRED)) { e.target.classList.remove('missing'); updateNext(); }
   if (e.target.matches('[data-field], #f-depth')) liveCalc(currentStep().step);
 });
 
@@ -386,7 +411,8 @@ document.addEventListener('click', async (e) => {
   if (el('[data-depth-type]')) {
     job.a.atticType = el('[data-depth-type]').dataset.depthType;
     const inches = $('#f-depth')?.value; save(); render();
-    if (inches) { $('#f-depth').value = inches; liveCalc(currentStep().step); }
+    if (inches) { $('#f-depth').value = inches; liveCalc(currentStep().step); updateNext(); }
+    else $('#f-depth')?.focus();
     return;
   }
   if (el('[data-wall]')) {
@@ -417,17 +443,16 @@ document.addEventListener('click', async (e) => {
       jobs = jobs.filter((j) => j !== job); job = null; save(); render(); break;
     case 'next-input': {
       const { step } = currentStep();
-      if (step.kind === 'text') { const v = $('#f-text').value.trim(); if (!v) return $('#f-text').focus(); return answer(v); }
-      if (step.kind === 'number') { const v = $('#f-num').value; if (v === '') return $('#f-num').focus(); return answer(Number(v)); }
+      if (!requireFilled()) return;
+      if (step.kind === 'text') return answer($('#f-text').value.trim());
+      if (step.kind === 'number') return answer(Number($('#f-num').value));
       if (step.kind === 'depth') {
-        const v = Number($('#f-depth').value); if (!v && v !== 0) return;
+        if (!requireFilled()) return;
+        const v = Number($('#f-depth').value);
         job.a.atticInches = v; job.a.atticType ||= 'blown_fg'; delete job.skipped?.[step.key]; save(); return next(step.key);
       }
       if (step.kind === 'fields') {
-        const v = Object.fromEntries([...document.querySelectorAll('[data-field]')].map((i) => [i.dataset.field, i.value]));
-        const empty = [...document.querySelectorAll('[data-field]')].find((i) => i.value === '');
-        if (empty) return empty.focus();
-        return answer(v);
+        return answer(Object.fromEntries([...document.querySelectorAll('[data-field]')].map((i) => [i.dataset.field, i.value])));
       }
       break;
     }
