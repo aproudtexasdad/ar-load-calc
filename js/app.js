@@ -732,7 +732,7 @@ function matchWindows(room) {
     jobs = await store.loadJobs('me');
     for (const j of jobs) {                 // jobs saved by earlier versions
       j.a ||= {}; j.skipped ||= {}; j.customer ??= j.name || '';
-      j.rooms.forEach(syncRoom);
+      j.rooms.forEach((r) => { if (r.points && !r.rawPoints) r.rawPoints = r.points; syncRoom(r); });
     }
   }
   render();
