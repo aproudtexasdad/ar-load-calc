@@ -322,3 +322,132 @@ export function calculateZones(job, zoneOf, C = DEFAULTS) {
 }
 
 export const LABEL = 'Block load estimate — not an ACCA Manual J® calculation';
+
+// ---- cleaning up an AR outline ----
+// Tablet tracking drifts and techs double-tap. This removes the usual junk:
+// near-duplicate taps, loops where the path crosses itself, spikes, and
+// almost-straight corners, then squares walls that are within a few degrees
+// of square. Returns the cleaned points and whether anything is still wrong.
+
+const sub = (a, b) => ({ x: a.x - b.x, z: a.z - b.z });
+const cross2 = (a, b) => a.x * b.z - a.z * b.x;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function turnDeg(prev, p, next) {
+  const a = sub(p, prev), b = sub(next, p);
+  const la = Math.hypot(a.x, a.z), lb = Math.hypot(b.x, b.z);
+  if (!la || !lb) return 0;
+  const cos = Math.max(-1, Math.min(1, (a.x * b.x + a.z * b.z) / (la * lb)));
+  return Math.acos(cos) * 180 / Math.PI;          // 0 = straight on, 180 = doubles back
+}
+
+function segHit(p1, p2, p3, p4) {
+  const d1 = sub(p2, p1), d2 = sub(p4, p3);
+  const den = cross2(d1, d2);
+  if (Math.abs(den) < 1e-9) return null;
+  const t = cross2(sub(p3, p1), d2) / den, u = cross2(sub(p3, p1), d1) / den;
+  if (t <= 1e-6 || t >= 1 - 1e-6 || u <= 1e-6 || u >= 1 - 1e-6) return null;
+  return { x: p1.x + t * d1.x, z: p1.z + t * d1.z };
+}
+
+export function findCrossing(pts) {
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;              // neighbours around the end
+      const x = segHit(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]);
+      if (x) return { i, j, x };
+    }
+  }
+  return null;
+}
+
+export function cleanOutline(input) {
+  let pts = input.map((p) => ({ x: p.x, z: p.z }));
+  const area0 = polygonArea(pts);
+
+  // 1. Taps within a foot of the one before (including back at the start).
+  pts = pts.filter((p, i) => i === 0 || dist(p, pts[i - 1]) > 1);
+  while (pts.length > 3 && dist(pts[0], pts[pts.length - 1]) < 1) pts.pop();
+
+  // 2. Loops: where the outline crosses itself, keep the bigger piece.
+  for (let guard = 0; guard < 10 && pts.length > 3; guard++) {
+    const c = findCrossing(pts);
+    if (!c) break;
+    const outer = [...pts.slice(0, c.i + 1), c.x, ...pts.slice(c.j + 1)];
+    const loop = [c.x, ...pts.slice(c.i + 1, c.j + 1)];
+    pts = polygonArea(outer) >= polygonArea(loop) ? outer : loop;
+  }
+
+  // 3. Spikes (path goes out and comes straight back), near-straight corners,
+  //    and stubs shorter than 1.5 ft.
+  for (let changed = true, guard = 0; changed && guard < 50 && pts.length > 3; guard++) {
+    changed = false;
+    for (let k = 0; k < pts.length && pts.length > 3; k++) {
+      const prev = pts[(k - 1 + pts.length) % pts.length], p = pts[k], next = pts[(k + 1) % pts.length];
+      const t = turnDeg(prev, p, next);
+      if (t > 150 || t < 22 || (dist(p, next) < 1.5 && t < 60)) { pts.splice(k, 1); changed = true; break; }
+    }
+    if (!changed) {
+      // a short stub between two real turns: merge its two ends into one corner
+      for (let k = 0; k < pts.length && pts.length > 3; k++) {
+        const q = (k + 1) % pts.length;
+        if (dist(pts[k], pts[q]) < 1.5) {
+          pts[k] = { x: (pts[k].x + pts[q].x) / 2, z: (pts[k].z + pts[q].z) / 2 };
+          pts.splice(q, 1); changed = true; break;
+        }
+      }
+    }
+  }
+
+  // 3b. A short angled wall (under 3½ ft) between two walls that are close to
+  //     square is almost always a missed corner. Put the real corner back.
+  for (let guard = 0; guard < 10 && pts.length > 3; guard++) {
+    let fixed = false;
+    for (let k = 0; k < pts.length; k++) {
+      const n = pts.length, a0 = pts[(k - 1 + n) % n], a = pts[k], b = pts[(k + 1) % n], b1 = pts[(k + 2) % n];
+      if (dist(a, b) >= 3.5) continue;
+      const d1 = sub(a, a0), d2 = sub(b1, b);
+      const ang = Math.abs(Math.atan2(cross2(d1, d2), d1.x * d2.x + d1.z * d2.z)) * 180 / Math.PI;
+      if (ang < 70 || ang > 110) continue;
+      const den = cross2(d1, d2);
+      const t = cross2(sub(b, a0), d2) / den;
+      const corner = { x: a0.x + t * d1.x, z: a0.z + t * d1.z };
+      const trial = pts.slice(); trial.splice(k, 2, corner);
+      if (k === n - 1) { trial.splice(0, 1); }
+      if (Math.abs(polygonArea(trial) - polygonArea(pts)) / polygonArea(pts) < 0.05 && !findCrossing(trial)) { pts = trial; fixed = true; break; }
+    }
+    if (!fixed) break;
+  }
+
+  // 4. Square it up: walls within 12° of square to the longest wall get snapped.
+  const segs = pts.map((p, i) => ({ a: p, b: pts[(i + 1) % pts.length] }));
+  const longest = segs.reduce((m, s) => dist(s.a, s.b) > dist(m.a, m.b) ? s : m, segs[0]);
+  const base = Math.atan2(longest.b.z - longest.a.z, longest.b.x - longest.a.x);
+  const lines = segs.map((s) => {
+    let ang = Math.atan2(s.b.z - s.a.z, s.b.x - s.a.x);
+    const rel = ang - base;
+    const snapped = Math.round(rel / (Math.PI / 2)) * (Math.PI / 2);
+    if (Math.abs(rel - snapped) < 12 * Math.PI / 180) ang = base + snapped;
+    return { m: { x: (s.a.x + s.b.x) / 2, z: (s.a.z + s.b.z) / 2 }, d: { x: Math.cos(ang), z: Math.sin(ang) } };
+  });
+  const squared = pts.map((p, k) => {
+    const L1 = lines[(k - 1 + lines.length) % lines.length], L2 = lines[k];
+    const den = cross2(L1.d, L2.d);
+    if (Math.abs(den) < 0.05) return p;
+    const t = cross2(sub(L2.m, L1.m), L2.d) / den;
+    return { x: L1.m.x + t * L1.d.x, z: L1.m.z + t * L1.d.z };
+  });
+  const aSq = polygonArea(squared), aPts = polygonArea(pts);
+  if (aPts && Math.abs(aSq - aPts) / aPts < 0.1 && !findCrossing(squared)) pts = squared;
+
+  const round = (v) => Math.round(v * 100) / 100;
+  pts = pts.map((p) => ({ x: round(p.x), z: round(p.z) }));
+  return {
+    points: pts,
+    removed: input.length - pts.length,
+    areaChange: area0 ? (polygonArea(pts) - area0) / area0 : 0,
+    crossing: !!findCrossing(pts),
+    ok: pts.length >= 3 && !findCrossing(pts)
+  };
+}

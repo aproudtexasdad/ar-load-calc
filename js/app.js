@@ -1,4 +1,4 @@
-import { calculate, calculateZones, DEFAULTS as C, segments, polygonArea, bearingOf, toCompass, COMPASS, LABEL } from './calc.js';
+import { calculate, calculateZones, DEFAULTS as C, segments, polygonArea, bearingOf, toCompass, COMPASS, LABEL, cleanOutline } from './calc.js';
 import { ATTIC_TYPES, R_GUIDE, atticR, derive, visible, answerText } from './questions.js';
 import { SECTIONS, sectionSteps, sectionStatus, filled } from './steps.js';
 import * as store from './store.js';
@@ -132,6 +132,7 @@ function render() {
       <div class="pill">Suggested: <b>${r.suggestedTons.tons} ton</b>${r.suggestedTons.oversized ? ' <i>(over 115% of load)</i>' : ''}</div>
       ${ballpark(r)}
       ${zones.length ? zoneTable(zones) : ''}
+      ${warnings(r).map((t) => `<div class="warn">${esc(t)}</div>`).join('')}
       ${allDone ? '' : '<div class="warn">Still filling in. The number changes as you go.</div>'}`
       : '<div class="sub">The load shows up here as you go.</div>'}
     <div class="label">${LABEL}</div>
@@ -201,6 +202,22 @@ function zoneTable(zones) {
   return `<table class="zones"><thead><tr><th>Zone</th><th>ft²</th><th>Tons</th><th>Suggested</th></tr></thead><tbody>
     ${zones.map((z) => `<tr><td>${esc(z.name)}</td><td>${fmt(z.floorArea)}</td><td>${z.tons.toFixed(2)}</td><td>${z.suggestedTons ? z.suggestedTons.tons + ' t' : '—'}</td></tr>`).join('')}
   </tbody></table>`;
+}
+
+// Things that make the number untrustworthy. Shown on screen and on the PDF.
+function warnings(r) {
+  const w = [];
+  if (!job.windows.length) w.push('No windows entered. Most homes have glass equal to 10–18% of the floor, and it is usually the biggest load. The tonnage will run low until windows are added.');
+  else if (r.glassPct != null && (r.glassPct < 0.06 || r.glassPct > 0.25)) w.push(`Glass is ${Math.round(r.glassPct * 100)}% of the floor area. Most homes run 10–18%. Check the window list.`);
+  if (job.doorCount == null) w.push('Outside doors not entered yet.');
+  if (r.sqftPerTon && (r.sqftPerTon < 300 || r.sqftPerTon > 1000)) w.push(`${Math.round(r.sqftPerTon)} ft² per ton is outside the usual range. Double-check room sizes and the house answers.`);
+  for (const room of job.rooms) {
+    if (room.points && room.refBearing == null) w.push(`Set which way wall ① faces in ${room.name || 'a room'}.`);
+    if (room.cleanInfo && !room.cleanInfo.ok) w.push(`${room.name || 'A room'}'s outline crosses itself. Re-measure it or type the size in.`);
+  }
+  const skipped = Object.keys(job.skipped || {}).length;
+  if (skipped) w.push(`${skipped} question${skipped > 1 ? 's were' : ' was'} skipped. Typical values were used.`);
+  return w;
 }
 
 function ballpark(r) {
@@ -373,7 +390,8 @@ function renderStep() {
   } else if (step.kind === 'plan') {
     body = roomSvg(step.room) + `<div class="ask-q">Which way does wall ① (blue) face?</div>
       <div class="optgrid">${COMPASS.map((d, k) => `<button class="opt ${step.room.refBearing === k * 45 ? 'on' : ''}" data-answer="${k * 45}"><b>${d}</b></button>`).join('')}</div>
-      <div class="note">Stand inside facing wall ① and check the tablet's compass.</div>`;
+      <div class="note">Stand inside facing wall ① and check the tablet's compass.</div>
+      ${planTools(step.room)}`;
   }
 
   $('#app').innerHTML = `
@@ -391,6 +409,19 @@ function renderStep() {
   updateNext();
   const first = document.querySelector('#f-text, #f-num, [data-field], #f-depth');
   if (first && !filled(val)) first.focus();
+}
+
+function planTools(r) {
+  const info = r.cleanInfo;
+  const note = !r.rawPoints ? ''
+    : r.cleaned ? `<div class="toast">Cleaned up what you tapped${info.removed > 0 ? `: removed ${info.removed} stray tap${info.removed > 1 ? 's' : ''}` : ''} and squared the corners.</div>`
+    : info && !info.ok ? '<div class="warn">This outline crosses itself and couldn\'t be fixed automatically. Redo it with the camera, or type the size in.</div>'
+    : '';
+  return `${note}
+    <div class="ask-q">Outline doesn't match the room?</div>
+    ${r.rawPoints ? `<button class="opt" data-act="outline-toggle"><b>${r.cleaned ? 'Show exactly what I tapped' : 'Clean it up and square the corners'}</b></button>` : ''}
+    <button class="opt" data-act="outline-redo"><b>Measure it again with the camera</b></button>
+    <button class="opt" data-act="outline-manual"><b>Type the length and width instead</b><span>Use a tape or laser.</span></button>`;
 }
 
 // Live feedback under multi-field steps.
@@ -604,6 +635,15 @@ document.addEventListener('click', async (e) => {
       const { step } = currentStep();
       job.a.atticInches = 0; job.a.atticNone = true; delete job.skipped?.[step.key]; save(); next(step.key); break;
     }
+    case 'outline-toggle': { const { step } = currentStep(); applyOutline(step.room, !step.room.cleaned); save(); render(); break; }
+    case 'outline-redo': { const { step } = currentStep(); const r = step.room; await arMeasure(r); render(); break; }
+    case 'outline-manual': {
+      const { step } = currentStep(); const r = step.room;
+      for (const w of job.windows) if (w.roomId === r.id) { w.segIndex = null; w.mx = null; }
+      delete r.points; delete r.rawPoints; delete r.ext; delete r.cleaned; r.area = ''; r.exteriorWall = '';
+      r.method = 'manual'; save();
+      wiz = { key: `room:${r.id}:size`, help: null }; render(); break;
+    }
     case 'step-exit': wiz = null; render(); window.scrollTo(0, 0); break;
     case 'help-on': wiz.help = 0; render(); break;
     case 'help-off': wiz.help = null; render(); break;
@@ -625,7 +665,7 @@ document.addEventListener('click', async (e) => {
 function reportData() {
   const { r, zones } = results();
   return {
-    job, r, zones, label: LABEL, appName: APP_NAME, tech: store.me?.name || '',
+    job, r, zones, label: LABEL, appName: APP_NAME, warnings: warnings(r), tech: store.me?.name || '',
     house: visible(job).map((q) => [SHORT[q.id], answerText(q, job) || '—']),
     rooms: job.rooms.map((x) => [x.name || '—', zoneOf(x), fmt(x.area || 0), `${x.exteriorWall ?? 0} ft`, `${x.height || 8} ft`]),
     windows: job.windows.map((w) => [job.rooms.find((x) => x.id === w.roomId)?.name || '—', facing(w) === 'H' ? 'Skylight' : facing(w),
@@ -640,23 +680,44 @@ async function arMeasure(room) {
   try { res = await measureRoom($('#overlay')); }
   catch (err) { alert(err.message); res = null; }
   if (!res || res.points.length < 3) { room.method = undefined; return; }
-  room.points = res.points;
+  job.windows = job.windows.filter((w) => !(w.roomId === room.id && w.fromAR));   // a redo replaces the old ones
+  room.rawPoints = res.points;
+  applyOutline(room, true);
   if (res.height) room.height = res.height;
-  syncRoom(room);
-  const segs = roomSegs(room);
   for (const w of res.windows) {
+    job.windows.push({ id: uid(), roomId: room.id, roomSet: true, fromAR: true, mx: w.mx, mz: w.mz,
+      width_in: w.width_in, height_in: w.height_in, qty: 1,
+      glass: job.a.glass || 'double_clear', shading: job.a.shading || 'blinds' });
+  }
+  matchWindows(room);
+  save();
+}
+
+// Use the cleaned outline (or what was tapped, if the tech wants to see it).
+function applyOutline(room, cleaned) {
+  const c = cleanOutline(room.rawPoints);
+  room.cleaned = cleaned && c.ok;
+  room.cleanInfo = { removed: c.removed, areaChange: c.areaChange, ok: c.ok };
+  room.points = room.cleaned ? c.points : room.rawPoints;
+  room.ext = null;
+  syncRoom(room);
+  matchWindows(room);
+}
+
+// Tie each camera-measured window to the nearest wall of the outline.
+function matchWindows(room) {
+  const segs = roomSegs(room);
+  for (const w of job.windows) {
+    if (w.roomId !== room.id || w.mx == null) continue;
     let best = 0, bestD = Infinity;
     segs.forEach((g, i) => {
       const dx = g.b.x - g.a.x, dz = g.b.z - g.a.z;
       const t = Math.max(0, Math.min(1, ((w.mx - g.a.x) * dx + (w.mz - g.a.z) * dz) / (g.len * g.len || 1)));
-      const dist = Math.hypot(w.mx - (g.a.x + t * dx), w.mz - (g.a.z + t * dz));
-      if (dist < bestD) { bestD = dist; best = i; }
+      const d = Math.hypot(w.mx - (g.a.x + t * dx), w.mz - (g.a.z + t * dz));
+      if (d < bestD) { bestD = d; best = i; }
     });
-    job.windows.push({ id: uid(), roomId: room.id, roomSet: true, segIndex: best,
-      width_in: w.width_in, height_in: w.height_in, qty: 1,
-      glass: job.a.glass || 'double_clear', shading: job.a.shading || 'blinds' });
+    w.segIndex = best;
   }
-  save();
 }
 
 // ---------- start ----------

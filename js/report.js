@@ -17,7 +17,7 @@ function loadLib() {
 const fmt = (n) => Math.round(n).toLocaleString();
 
 // The built-in PDF fonts can't draw ² or ≈, so swap them for plain text.
-const clean = (v) => String(v ?? '').replace(/ft²/g, 'sq ft').replace(/²/g, '2').replace(/≈/g, '~').replace(/[′]/g, "'").replace(/[″]/g, '"');
+const clean = (v) => String(v ?? '').replace(/ft²/g, 'sq ft').replace(/²/g, '2').replace(/≈/g, '~').replace(/①/g, '1').replace(/[′]/g, "'").replace(/[″]/g, '"');
 const cleanRows = (rows) => rows.map((r) => r.map(clean));
 
 // data: { job, r, zones, house: [[label, answer]], rooms: [[...]], windows: [[...]], label }
@@ -86,14 +86,27 @@ export async function buildPdf(data) {
   doc.setTextColor(...INK);
   y += 104;
 
+  if (data.warnings?.length) {
+    const lines = data.warnings.flatMap((t) => doc.splitTextToSize('•  ' + clean(t), W - 2 * M - 24));
+    const h = 22 + lines.length * 12;
+    doc.setFillColor(255, 246, 232); doc.setDrawColor(226, 39, 38); doc.setLineWidth(1);
+    doc.roundedRect(M, y - 6, W - 2 * M, h, 6, 6, 'FD');
+    doc.setTextColor(138, 93, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+    doc.text('Check before using this number', M + 12, y + 8);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+    doc.text(lines, M + 12, y + 22);
+    doc.setTextColor(...INK);
+    y += h + 12;
+  }
+
   const table = (head, body, opts = {}) => {
     doc.autoTable({ startY: y, head: [head.map(clean)], body: cleanRows(body), margin: { left: M, right: M },
       styles: { fontSize: 9, cellPadding: 4, textColor: INK }, headStyles: { fillColor: NAVY, textColor: 255 },
-      alternateRowStyles: { fillColor: SKY }, ...opts });
+      alternateRowStyles: { fillColor: SKY }, showFoot: 'lastPage', rowPageBreak: 'avoid', ...opts });
     y = doc.lastAutoTable.finalY + 16;
   };
   const heading = (t) => {
-    if (y > 700) { doc.addPage(); y = 50; }
+    if (y > 640) { doc.addPage(); y = 50; }      // don't leave a heading alone at the bottom
     doc.setFillColor(...RED); doc.rect(M, y - 10, 4, 13, 'F');
     doc.setTextColor(...NAVY); doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(t, M + 10, y);
     doc.setTextColor(...INK); y += 8;

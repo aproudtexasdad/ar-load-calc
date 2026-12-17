@@ -95,6 +95,21 @@ export function measureRoom(overlay) {
     };
 
     const ft = (m) => (m * FT).toFixed(1);
+    // Does the outline (closed back to the start) cross itself?
+    const crosses = () => {
+      const P = corners, n = P.length;
+      const hit = (a, b, c, d) => {
+        const r = { x: b.x - a.x, z: b.z - a.z }, q = { x: d.x - c.x, z: d.z - c.z };
+        const den = r.x * q.z - r.z * q.x; if (Math.abs(den) < 1e-9) return false;
+        const t = ((c.x - a.x) * q.z - (c.z - a.z) * q.x) / den, u = ((c.x - a.x) * r.z - (c.z - a.z) * r.x) / den;
+        return t > 0.001 && t < 0.999 && u > 0.001 && u < 0.999;
+      };
+      for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+        if (i === 0 && j === n - 1) continue;
+        if (hit(P[i], P[(i + 1) % n], P[j], P[(j + 1) % n])) return true;
+      }
+      return false;
+    };
     const area = () => {
       let a = 0;
       for (let i = 0; i < corners.length; i++) {
@@ -107,12 +122,16 @@ export function measureRoom(overlay) {
     const showCorners = () => {
       step = 'corners';
       msg.textContent = corners.length
-        ? 'Tap the next floor corner. Go around the room in order.'
+        ? 'Tap the next floor corner. Go around the room in order. Tap the first corner again to close.'
         : 'Point the ring at a floor corner and tap the screen.';
       stat.textContent = corners.length >= 3 ? `${corners.length} corners · ${area().toFixed(0)} ft²` : `${corners.length} corners`;
       buttons([
         ['Undo', () => { if (!corners.length) return; corners.pop(); scene.remove(markers.pop()); drawOutline(); showCorners(); }],
-        ['Close room', () => { if (corners.length < 3) return; closed = true; drawOutline(); showHeight(); }, 'go'],
+        ['Close room', () => {
+          if (corners.length < 3) return;
+          if (crosses()) { msg.textContent = 'The outline crosses itself. Tap Undo until it looks right, then close.'; return; }
+          closed = true; drawOutline(); showHeight();
+        }, 'go'],
         ['Cancel', () => finish(null)]
       ]);
     };
@@ -147,6 +166,12 @@ export function measureRoom(overlay) {
       if (step === 'corners') {
         if (floorY == null) floorY = p.y;
         p.y = floorY;                 // keep the outline flat on the floor
+        if (corners.length >= 3 && Math.hypot(p.x - corners[0].x, p.z - corners[0].z) < 0.3) {
+          // Back at the first corner: that closes the room.
+          closed = true; drawOutline(); showHeight();
+          msg.textContent = 'Room closed. ' + msg.textContent;
+          return;
+        }
         corners.push(p); markers.push(dot(p)); drawOutline(); showCorners();
       } else if (step === 'height') {
         height = Math.abs(p.y - floorY);
